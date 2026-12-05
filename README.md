@@ -2,80 +2,95 @@
   <img src="assets/icon.svg" alt="devshell logo" width="140">
 </p>
 
-# Steps
+<h1 align="center">devshell</h1>
 
-## Activate flake and nix command
-Add the following line to `/etc/nix/nix.conf`
-```
-experimental-features = nix-command flakes
-```
+<p align="center">
+  Containerized development shell image — companion project to
+  <a href="https://github.com/sebag90/paguro">Paguro</a>.
+</p>
 
-## Headless and laptop install
-**ON FEDORA**: first activate daemon: `sudo systemctl enable --now nix-daemon` and add the user to the nix group: `nix-users`
+`devshell` builds and publishes [`ghcr.io/sebag90/devshell:latest`](https://github.com/sebag90/devshell/pkgs/container/devshell)
+(`linux/amd64` and `linux/arm64`), the default container image used by
+[Paguro](https://github.com/sebag90/paguro) (`paguro` / `pg`) to give each
+project directory its own long-lived development container. It can also be run
+standalone with Podman or Docker.
 
+## Usage
 
-* cd into `cd dotfiles/nix/`
-* run `$ nix profile install .#headless`
-* update with `$ nix profile upgrade headless`
+### With Paguro
 
-# Post Install
+Paguro pulls `ghcr.io/sebag90/devshell:latest` automatically and configures
+user mapping, mounts, credentials, and the container engine socket:
 
-## Podman
-On non nixos machines:
-* Checked the status of podman-restart.service: `$ systemctl status podman-restart.service`
-* Enable service: `$ systemctl enable podman-restart.service`
-* Enable for rootless: `$ systemctl --user enable podman-restart.service`
-* Enable lingering `$ sudo loginctl enable-linger $USER`
-
-On nixos:
-```
-systemctl --user enable podman-restart.service
-loginctl enable-linger $USER
+```sh
+cd ~/src/my-project
+paguro up
+paguro shell
 ```
 
-## Solaar (Logitech)
-* create plugdev group: `$ sudo groupadd plugdev`
-* add current user: `$ sudo gpasswd -a seba plugdev`
-* reload rules: `$ sudo udevadm control --reload-rules && sudo udevadm trigger`
+See the [Paguro README](https://github.com/sebag90/paguro/blob/main/README.md)
+for installation, mounts, and available commands.
 
-Solaar should now work for non sudo user
+### Standalone with Podman
 
-# Building containers
-ARG AGGREGATOR_IMAGE=alpine
-
-FROM ${AGGREGATOR_IMAGE} AS aggregator
-
-
-build all: docker build -t myimage .
-
-only final:
-docker build \
-  --build-arg AGGREGATOR_IMAGE=ghcr.io/yourname/nix-aggregator:2026-02 \
-  -t myimage .
-
-## creating manifest
-
-* create a manifest: `$ podman manifest create <name>:<tag>`
-* add images to manifest `$ podman manifest add <name>:<tag> <image_to_add>`
-* push `$ podman manifest push --all <name>:<tag>`
-
-
-## copy to host
-Copy /nix from the container to the host
-`docker run --rm --entrypoint=tar ghcr.io/sebag90/devshell -C / -cf - nix | sudo tar -C / -xf -`
-
-## Run as working environment:
-**Always pass `--passwd-entry`**: with `--userns=keep-id --user` podman writes a passwd entry whose
-home is the workdir, and `ssh` uses `pw_dir` (not `$HOME`), so `~/.ssh/config` is ignored and host
-aliases fail with `Could not resolve hostname <alias>`.
-```
---passwd-entry 'dev:*:$UID:$GID::/home/dev:/nix/profile/bin/fish'
+```sh
+podman run -it --rm \
+  --userns=keep-id \
+  --user "$(id -u):$(id -g)" \
+  --passwd-entry "dev:*:$(id -u):$(id -g)::/home/dev:/home/linuxbrew/.linuxbrew/bin/fish" \
+  -v "$(pwd):/workspace:Z" \
+  -w /workspace \
+  ghcr.io/sebag90/devshell:latest
 ```
 
-`podman run -it --rm --userns=keep-id --user $(id -u):$(id -g) --passwd-entry 'dev:*:$UID:$GID::/home/dev:/nix/profile/bin/fish' -v $(pwd):/workspace:Z -w /workspace ghcr.io/sebag90/devshell:latest`
+Pass `--passwd-entry` so `ssh` resolves `/home/dev` from `pw_dir` (not just
+`$HOME`) and reads `/home/dev/.ssh/config`. To use the host Podman daemon from
+inside the container, also pass:
 
-with podman:
-`podman run -it --rm --userns=keep-id --user $(id -u):$(id -g) --passwd-entry 'dev:*:$UID:$GID::/home/dev:/nix/profile/bin/fish' -v $(pwd):/workspace:Z -w /workspace -v $XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock -e CONTAINER_HOST=unix:///run/podman/podman.sock --security-opt label=disable ghcr.io/sebag90/devshell:latest`
+```sh
+-v "$XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock" \
+-e CONTAINER_HOST=unix:///run/podman/podman.sock \
+--security-opt label=disable
+```
 
+## What's inside
 
-podman run -it --rm --userns=keep-id --user $(id -u):$(id -g) --passwd-entry 'dev:*:$UID:$GID::/home/dev:/nix/profile/bin/fish' -v $(pwd):/workspace:Z -w /workspace -v $XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock -e CONTAINER_HOST=unix:///run/podman/podman.sock -v ~/.ssh:/home/dev/.ssh:ro -v ~/.pi/agent:/home/dev/.pi/agent:Z -v ~/.aws:/home/dev/.aws:Z --security-opt label=disable ciao
+Assembled in [`devshell.containerfile`](devshell.containerfile) on Fedora and
+preconfigured for arbitrary host UIDs (`HOME=/home/dev`,
+`XDG_CONFIG_HOME=/home/dev/.config`, `ENTRYPOINT ["fish"]`):
+
+- **Shell & CLI tools** ([`packages.brew`](packages.brew) + `dnf`): `fish`,
+  `zellij`, `yazi`, `bat`, `lsd`, `btop`, `glow`, `ouch`, `gdu`, `git`,
+  `git-delta`, `lazygit`, `jq`, `just`, `stow`, `wl-clipboard`,
+  `openssh-clients`.
+- **Editor & LSPs:** [Helix](https://helix-editor.com/) (`hx`, from
+  [`helix.containerfile`](helix.containerfile)), `gopls`,
+  `dockerfile-language-server`, `docker-compose-langserver`, `prettier`.
+- **Runtimes & dev tools:** `go`, `nodejs`, `uv` (shared venv at
+  `/home/dev/venv`), `ruff`, `pyrefly`, `ipython`, `cookiecutter`, `prek`,
+  `podman` (symlinked as `docker`), `docker-compose`, AWS CLI v2,
+  [goosebutils](https://github.com/sebag90/goosebutils), and the
+  [pi](https://pi.dev) coding agent.
+- **Dotfiles:** Cloned from [sebag90/dotfiles](https://github.com/sebag90/dotfiles)
+  into `/home/dev/.config`.
+
+## Published images
+
+Built for `linux/amd64` and `linux/arm64` via GitHub Actions (scheduled and
+manual `workflow_dispatch`):
+
+| Image | Containerfile | Schedule (UTC) |
+| --- | --- | --- |
+| `ghcr.io/sebag90/devshell:latest` | [`devshell.containerfile`](devshell.containerfile) | Weekly, Sunday 15:00 |
+| `ghcr.io/sebag90/pkgs:latest` | [`pkgs.containerfile`](pkgs.containerfile) | Weekly, Sunday 01:00 |
+| `ghcr.io/sebag90/helix:latest` | [`helix.containerfile`](helix.containerfile) | Monthly, 1st at 04:00 |
+
+## Building locally
+
+Recipes live in [`justfile`](justfile):
+
+```sh
+just build                        # build devshell using ghcr.io/sebag90/pkgs:latest
+just build_pkgs                   # build pkgs:latest locally from packages.brew
+just build PKGS_IMAGE=pkgs:latest # build devshell using the local pkgs image
+```
