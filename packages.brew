@@ -16,7 +16,6 @@ jq
 
 dockerfile-language-server
 docker-compose-langserver
-gopls
 prettier
 
 podman
@@ -29,6 +28,5 @@ pyrefly
 cookiecutter
 prek
 ruff
-go
 nodejs
 ipython
